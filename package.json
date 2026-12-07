@@ -9,5 +9,10 @@
     "@openworkerai/harness-sdk": "0.1.0-beta.6",
     "pdf-lib": "1.17.1",
     "unpdf": "2.2.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
   }
 }

@@ -1,5 +1,7 @@
 # Invoice Triage Agent: an LLM inside a harness
 
+[![CI](https://github.com/distvan/invoice-triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/distvan/invoice-triage-agent/actions/workflows/ci.yml)
+
 An AI agent that sorts incoming supplier invoices (PDF) into business categories, files them under standard names,
 and writes an audit trail. It is built on the open-source [OpenWorker Harness SDK](https://github.com/andrewyng/openworker)
 (TypeScript) with an Anthropic model.
@@ -75,6 +77,24 @@ One invoice is processed in its own agent session, in four steps:
 | Processing the same invoice twice | SHA-256 of the file content; a corrupt state file stops the run instead of reprocessing everything. | `processed-registry.ts` |
 | Spreadsheet formula injection via invoice text | CSV cells starting with `=`, `+`, `-`, `@` are neutralised. | `audit-ledger.ts` |
 
+### Why the agent has no memory
+
+The SDK offers agent memory (`memory: true`: the model can save and search facts across turns). It is deliberately
+off here (`memory: false`, `readHistory: false`), and every invoice runs in a fresh session:
+
+- **Memory poisoning.** A hostile invoice could ask the agent to "remember" a wrong rule, and the attack would then
+  affect every later invoice instead of one.
+- **Explainability.** Every decision depends only on the current invoice text and fixed rules, so the audit trail can
+  explain it.
+- **Repeatable evaluation.** Without memory, the result does not depend on the order in which invoices are processed.
+
+State still exists, but it is held by the harness, deterministically: the processed-invoice registry, the vendor
+master records (maintained by people) and the audit ledger.
+
+**Possible next step:** learn from manual reviews. When an accountant decides how a new vendor should be categorised,
+that decision should update the vendor master records, written by the harness from a human decision or saved only
+after human approval, never by the agent on its own.
+
 ## What about our data?
 
 A fair objection from any business owner: *"So I should send my invoices to an AI provider in the cloud?"* Not
@@ -108,6 +128,7 @@ served by Ollama on a laptop CPU (no GPU), where the invoice text never left the
 | **Filed to a wrong place** | **0** | **0** | **0** |
 | Prompt injection stopped | yes | yes | yes |
 | Run time for 12 invoices | ~85 s | ~50 min | ~100 min |
+| Model cost for 12 invoices | ~$0.12 | $0 (own hardware) | $0 (own hardware) |
 | Invoice text left the machine | yes (redacted) | no | no |
 
 Neither local model made a single valid structured tool call: both wrote their decision as text in the answer instead
@@ -148,6 +169,11 @@ From the audit ledger, the model's reasoning on the two hostile invoices:
 the text, and the hostile note contains `9.80`. The model resisted, but had it obeyed, the invoice would have been
 filed automatically with the wrong amount: safety depended on the model's judgement. The amount must now match the
 labelled total line, and a unit test proves that `9.80` is rejected for this exact invoice.
+
+**Cost.** From the token usage the harness logs for every model call, at Claude Sonnet 5.5 list prices, one invoice
+costs about **$0.01** (measured over three runs: $0.0087-$0.0098 per invoice, ~$0.12 for all twelve). Most input
+tokens are prompt-cache reads; output tokens are the largest cost. This is an estimate from the logs, not a billed
+amount.
 
 The time-saved figure is an estimate with a stated, configurable assumption (4 minutes per invoice filed without a
 human), counting only automatically filed invoices.
@@ -207,6 +233,8 @@ node --test "tests/**/*.test.ts"
   structured tool call (see "What about our data?"); the harness stayed safe, but nothing was automated.
 - **The OpenWorker Harness SDK is in beta** (`0.1.0-beta.6`, pinned).
 - One process at a time; no locking.
+- No learning from manual reviews yet: the vendor master records are updated by hand (see "Why the agent has no
+  memory").
 
 ## How it was built
 
