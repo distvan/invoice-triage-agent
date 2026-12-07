@@ -16,12 +16,13 @@ function report(items: ItemReport[]): RunReport {
     failed: 0,
     byRoute: { auto: 0, pending_approval: 0, manual_review: 0 },
     injectionFlagged: 0,
+    redactedValues: 0,
     durationMs: 0,
   };
 }
 
 function item(overrides: Partial<ItemReport> & { fileName: string }): ItemReport {
-  return { status: "processed", reasons: [], injectionFlagged: false, ...overrides };
+  return { status: "processed", reasons: [], injectionFlagged: false, redactions: 0, ...overrides };
 }
 
 const other = item({ fileName: "99-unrelated.pdf", route: "auto", storedAs: "sorted/other.pdf" });

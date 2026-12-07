@@ -29,15 +29,21 @@ export class OpenWorkerDecisionProvider implements DecisionProvider {
   readonly #harness: HarnessLike;
   readonly #toolset: TriageToolset;
   readonly #modelId: string;
+  readonly #provider: string;
   readonly #cases = new Map<string, string>();
   #agent: AgentLike | undefined;
 
-  /** Returns the locked-down agent definition for the given Anthropic model id. */
-  static agentDefinition(modelId: string): AgentDefinition {
+  /** Returns the request and model-call timeouts (ms) for a slow local model: 10 minutes per request, 15 minutes per model call including retries. */
+  static localModelTimeouts(): { requestMs: number; generationMs: number } {
+    return { requestMs: 600000, generationMs: 900000 };
+  }
+
+  /** Returns the locked-down agent definition for the given model id and provider (default Anthropic). */
+  static agentDefinition(modelId: string, provider = "Anthropic"): AgentDefinition {
     return {
       name: "invoice-triage-v1",
       instructions: INSTRUCTIONS,
-      defaultModel: { provider: "Anthropic", name: modelId },
+      defaultModel: { provider, name: modelId },
       tools: ["invoices.read_invoice", "invoices.submit_decision"],
       planning: false,
       memory: false,
@@ -48,11 +54,12 @@ export class OpenWorkerDecisionProvider implements DecisionProvider {
     };
   }
 
-  /** Creates the provider for the harness, the triage toolset and the model id. */
-  constructor(harness: HarnessLike, toolset: TriageToolset, modelId: string) {
+  /** Creates the provider for the harness, the triage toolset, the model id and the model provider (default Anthropic). */
+  constructor(harness: HarnessLike, toolset: TriageToolset, modelId: string, provider = "Anthropic") {
     this.#harness = harness;
     this.#toolset = toolset;
     this.#modelId = modelId;
+    this.#provider = provider;
   }
 
   /** Registers the wrapped toolset tools (harness session id -> case id), creates the agent and waits until it is ready. */
@@ -67,7 +74,7 @@ export class OpenWorkerDecisionProvider implements DecisionProvider {
       };
     }
     await this.#harness.registerTools({ namespace: this.#toolset.namespace(), tools: wrapped });
-    const agent = this.#harness.createAgent(OpenWorkerDecisionProvider.agentDefinition(this.#modelId));
+    const agent = this.#harness.createAgent(OpenWorkerDecisionProvider.agentDefinition(this.#modelId, this.#provider));
     await agent.ready();
     this.#agent = agent;
   }

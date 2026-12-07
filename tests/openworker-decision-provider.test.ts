@@ -205,6 +205,67 @@ test("@AC7 the example environment file holds no secret", async () => {
   assert.ok(!lines.some((line) => line.startsWith("ANTHROPIC_MODEL=") && line.length > "ANTHROPIC_MODEL=".length));
 });
 
+test("TASK-022 @AC1 the agent definition defaults to Anthropic", () => {
+  const definition = OpenWorkerDecisionProvider.agentDefinition("llama3.2");
+  assert.deepEqual(definition.defaultModel, { provider: "Anthropic", name: "llama3.2" });
+});
+
+test("TASK-022 @AC2 the agent definition for Ollama differs only in the provider", () => {
+  const ollama = OpenWorkerDecisionProvider.agentDefinition("llama3.2", "Ollama");
+  const anthropic = OpenWorkerDecisionProvider.agentDefinition("llama3.2");
+  assert.deepEqual(ollama.defaultModel, { provider: "Ollama", name: "llama3.2" });
+  assert.deepEqual({ ...ollama, defaultModel: anthropic.defaultModel }, anthropic);
+});
+
+test("TASK-022 @AC3 a provider created for Ollama starts an Ollama agent", async () => {
+  const { toolset } = setup();
+  const fake = fakeHarness();
+  const provider = new OpenWorkerDecisionProvider(fake.harness, toolset, "llama3.2", "Ollama");
+  await provider.start();
+  assert.equal(fake.agents.length, 1);
+  assert.deepEqual(fake.agents[0]?.defaultModel, { provider: "Ollama", name: "llama3.2" });
+  assert.deepEqual(fake.agents[0], OpenWorkerDecisionProvider.agentDefinition("llama3.2", "Ollama"));
+});
+
+test("TASK-022 @AC4 the example environment file lists the provider settings without secrets", async () => {
+  const content = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+  const lines = content.split("\n").map((line) => line.replace(/\r$/, ""));
+  assert.ok(lines.includes("MODEL_PROVIDER="));
+  assert.ok(lines.includes("OLLAMA_BASE_URL="));
+  assert.ok(lines.includes("OLLAMA_MODEL="));
+  assert.ok(lines.includes("ANTHROPIC_API_KEY="));
+  assert.ok(!lines.some((line) => line.startsWith("ANTHROPIC_API_KEY=") && line.length > "ANTHROPIC_API_KEY=".length));
+});
+
+test("TASK-022 @AC5 a provider created without a provider name starts an Anthropic agent", async () => {
+  const { fake, provider } = setup();
+  await provider.start();
+  assert.equal(fake.agents.length, 1);
+  assert.equal(fake.agents[0]?.defaultModel.provider, "Anthropic");
+});
+
+test("TASK-023 @AC1 the local model timeouts are 10 and 15 minutes", () => {
+  const timeouts = OpenWorkerDecisionProvider.localModelTimeouts();
+  assert.deepEqual(timeouts, { requestMs: 600000, generationMs: 900000 });
+  assert.equal(String(timeouts.requestMs), "600000");
+  assert.equal(String(timeouts.generationMs), "900000");
+});
+
+test("TASK-023 @AC2 only the Ollama registration passes the local model timeouts", async () => {
+  const source = await readFile(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const call = "inferenceOptions: { timeouts: OpenWorkerDecisionProvider.localModelTimeouts() }";
+  assert.equal(source.split(call).length - 1, 1);
+  const anthropic = source.indexOf('name: "Anthropic"');
+  const ollama = source.indexOf('name: "Ollama"');
+  assert.ok(anthropic >= 0);
+  assert.ok(ollama >= 0);
+  assert.ok(anthropic < ollama);
+  assert.ok(!source.slice(anthropic, ollama).includes("inferenceOptions"));
+  const end = source.indexOf("});", ollama);
+  assert.ok(end > ollama);
+  assert.ok(source.slice(ollama, end).includes("OpenWorkerDecisionProvider.localModelTimeouts()"));
+});
+
 test("@AC8 the session mapping is removed after a failed run", async () => {
   const { toolset, fake, provider } = setup();
   await provider.start();

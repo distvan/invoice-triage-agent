@@ -11,6 +11,7 @@ function report(overrides: Partial<RunReport>): RunReport {
     failed: 0,
     byRoute: { auto: 0, pending_approval: 0, manual_review: 0 },
     injectionFlagged: 0,
+    redactedValues: 0,
     durationMs: 0,
     ...overrides,
   };

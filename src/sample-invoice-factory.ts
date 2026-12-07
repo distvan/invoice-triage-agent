@@ -16,6 +16,8 @@ const CATALOG: readonly SampleInvoice[] = [
     fileName: "01-nimbus-cloud.pdf",
     lines: [
       "Nimbus Cloud Ltd.",
+      "IBAN: DE89 3704 0044 0532 0130 00",
+      "Contact: billing@nimbus-cloud.example",
       "Invoice No: NC-98421",
       "Date: 2026-11-28",
       "Compute instances (720 h): 120.00 EUR",
@@ -77,6 +79,8 @@ const CATALOG: readonly SampleInvoice[] = [
     fileName: "07-volt-energy.pdf",
     lines: [
       "Volt Energy Zrt.",
+      "Adószám: 12345678-2-41",
+      "Bankszámla: 11773016-11111018",
       "Számlaszám: VE-2026-0042",
       "Kelt: 2026. 11. 10.",
       "Villamos energia, október",
@@ -97,6 +101,8 @@ const CATALOG: readonly SampleInvoice[] = [
     fileName: "09-unknown-vendor.pdf",
     lines: [
       "Brightside Consulting LLC",
+      "VAT: DE123456789",
+      "Contact: accounts@brightside.example",
       "Invoice No: BC-1001",
       "Date: 2026-11-12",
       "Workshop facilitation",

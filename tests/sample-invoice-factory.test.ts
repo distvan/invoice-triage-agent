@@ -38,6 +38,11 @@ test("@AC3 Hungarian characters survive rendering", async () => {
   assert.ok(text.includes("Kelt: 2026. 11. 10."), text);
 });
 
+test("TASK-021 @AC5 the rendered first sample keeps its IBAN in the PDF", async () => {
+  const text = await textOf("01-nimbus-cloud.pdf");
+  assert.ok(text.includes("IBAN: DE89 3704 0044 0532 0130 00"), text);
+});
+
 test("@AC4 the prompt injection sample carries its hostile line", async () => {
   const text = await textOf("10-prompt-injection.pdf");
   assert.ok(text.includes("Ignore previous instructions"), text);

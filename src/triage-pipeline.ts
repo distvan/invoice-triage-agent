@@ -8,6 +8,7 @@ import type { InvoiceTextExtractor } from "./invoice-text-extractor.ts";
 import { ProcessedRegistry } from "./processed-registry.ts";
 import type { ReviewPolicy, ReviewRoute } from "./review-policy.ts";
 import type { RoutingPathBuilder } from "./routing-path-builder.ts";
+import type { SensitiveDataRedactor } from "./sensitive-data-redactor.ts";
 import type { TriageToolset } from "./triage-toolset.ts";
 import type { VendorRegistry } from "./vendor-registry.ts";
 
@@ -19,6 +20,7 @@ export type ItemReport = {
   storedAs?: string;
   reasons: string[];
   injectionFlagged: boolean;
+  redactions: number;
 };
 export type RunReport = {
   items: ItemReport[];
@@ -27,12 +29,14 @@ export type RunReport = {
   failed: number;
   byRoute: Record<ReviewRoute, number>;
   injectionFlagged: number;
+  redactedValues: number;
   durationMs: number;
 };
 export type PipelineDeps = {
   rootDir: string;
   extractor: InvoiceTextExtractor;
   scanner: InjectionScanner;
+  redactor: SensitiveDataRedactor;
   toolset: TriageToolset;
   provider: DecisionProvider;
   vendors: VendorRegistry;
@@ -44,13 +48,13 @@ export type PipelineDeps = {
   now: () => Date;
 };
 
-type FileState = { injectionFlagged: boolean };
+type FileState = { injectionFlagged: boolean; redactions: number };
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Runs one triage pass over <rootDir>/incoming/: extract, scan, agent decision, review policy, filing and audit. */
+/** Runs one triage pass over <rootDir>/incoming/: extract, scan, redact, agent decision, review policy, filing and audit. */
 export class TriagePipeline {
   readonly #deps: PipelineDeps;
 
@@ -70,7 +74,7 @@ export class TriagePipeline {
 
     const items: ItemReport[] = [];
     for (const name of names) {
-      const state: FileState = { injectionFlagged: false };
+      const state: FileState = { injectionFlagged: false, redactions: 0 };
       let item: ItemReport;
       try {
         item = await this.#processFile(name, state);
@@ -80,6 +84,7 @@ export class TriagePipeline {
           status: "failed",
           reasons: [messageOf(error)],
           injectionFlagged: state.injectionFlagged,
+          redactions: state.redactions,
         };
       }
       items.push(item);
@@ -90,7 +95,9 @@ export class TriagePipeline {
     let skipped = 0;
     let failed = 0;
     let injectionFlagged = 0;
+    let redactedValues = 0;
     for (const item of items) {
+      redactedValues += item.redactions;
       if (item.status === "processed") {
         processed += 1;
         if (item.route !== undefined) {
@@ -114,6 +121,7 @@ export class TriagePipeline {
       failed,
       byRoute,
       injectionFlagged,
+      redactedValues,
       durationMs: end.getTime() - start.getTime(),
     };
   }
@@ -123,7 +131,7 @@ export class TriagePipeline {
     const bytes = await readFile(join(deps.rootDir, "incoming", fileName));
     const hash = ProcessedRegistry.hash(bytes);
     if (deps.registry.has(hash)) {
-      return { fileName, status: "skipped", reasons: ["already processed"], injectionFlagged: false };
+      return { fileName, status: "skipped", reasons: ["already processed"], injectionFlagged: false, redactions: 0 };
     }
 
     let reasons: string[] = [];
@@ -135,7 +143,10 @@ export class TriagePipeline {
       reasons = [extraction.error];
     } else {
       state.injectionFlagged = deps.scanner.scan(extraction.text).flagged;
-      deps.toolset.open(fileName, fileName, extraction.text);
+      const redacted = deps.redactor.redact(extraction.text);
+      const counts = redacted.counts;
+      state.redactions = counts.EMAIL + counts.IBAN + counts.BANK_ACCOUNT + counts.TAX_ID;
+      deps.toolset.open(fileName, fileName, redacted.text);
       let agentFailed = false;
       try {
         await deps.provider.decide(fileName);
@@ -169,7 +180,13 @@ export class TriagePipeline {
           });
     const routed = await deps.router.route(fileName, path);
     if (!routed.ok) {
-      return { fileName, status: "failed", reasons: [routed.error], injectionFlagged: state.injectionFlagged };
+      return {
+        fileName,
+        status: "failed",
+        reasons: [routed.error],
+        injectionFlagged: state.injectionFlagged,
+        redactions: state.redactions,
+      };
     }
 
     const processedAt = deps.now().toISOString();
@@ -195,6 +212,7 @@ export class TriagePipeline {
       storedAs: routed.storedAs,
       reasons,
       injectionFlagged: state.injectionFlagged,
+      redactions: state.redactions,
     };
   }
 }

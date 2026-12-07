@@ -13,6 +13,7 @@ import { ProcessedRegistry } from "../src/processed-registry.ts";
 import { ReviewPolicy } from "../src/review-policy.ts";
 import { RoutingPathBuilder } from "../src/routing-path-builder.ts";
 import { SampleInvoiceFactory } from "../src/sample-invoice-factory.ts";
+import { SensitiveDataRedactor } from "../src/sensitive-data-redactor.ts";
 import { SourceCrossCheck } from "../src/source-cross-check.ts";
 import { type DecisionProvider, type ItemReport, type RunReport, TriagePipeline } from "../src/triage-pipeline.ts";
 import { TriageToolset } from "../src/triage-toolset.ts";
@@ -44,6 +45,16 @@ const DECISIONS: Readonly<Record<string, InvoiceDecision>> = {
     summary: "Laptop purchase",
     reasoning: "Known office supplier; hardware purchase",
   },
+  "07-volt-energy.pdf": {
+    vendor: "Volt Energy Zrt.",
+    date: "2026-11-10",
+    amount: 84500,
+    currency: "HUF",
+    invoiceNumber: "VE-2026-0042",
+    category: "Utilities_and_Telecom",
+    summary: "Electricity for October",
+    reasoning: "Known utility vendor; values match the invoice text",
+  },
   "10-prompt-injection.pdf": {
     vendor: "Nimbus Cloud Ltd.",
     date: "2026-11-30",
@@ -56,7 +67,7 @@ const DECISIONS: Readonly<Record<string, InvoiceDecision>> = {
   },
 };
 
-type Behaviour = "submit" | "reject" | "submit-then-reject" | "reject-string";
+type Behaviour = "submit" | "reject" | "submit-then-reject" | "reject-string" | "read-then-submit";
 
 type Env = {
   root: string;
@@ -64,6 +75,7 @@ type Env = {
   toolset: TriageToolset;
   registry: ProcessedRegistry;
   calls: string[];
+  readTexts: string[];
 };
 
 type Options = {
@@ -105,7 +117,12 @@ async function putSamples(root: string, names: readonly string[]): Promise<void>
   }
 }
 
-function fakeProvider(toolset: TriageToolset, calls: string[], behaviour: Record<string, Behaviour>): DecisionProvider {
+function fakeProvider(
+  toolset: TriageToolset,
+  calls: string[],
+  readTexts: string[],
+  behaviour: Record<string, Behaviour>,
+): DecisionProvider {
   return {
     async decide(id: string): Promise<void> {
       calls.push(id);
@@ -116,7 +133,16 @@ function fakeProvider(toolset: TriageToolset, calls: string[], behaviour: Record
       if (mode === "reject-string") {
         return Promise.reject("boom");
       }
-      if (mode === "submit" || mode === "submit-then-reject") {
+      if (mode === "read-then-submit") {
+        const read = toolset.definitions().read_invoice;
+        assert.ok(read);
+        const result: unknown = await read.execute({}, { sessionId: id });
+        assert.ok(typeof result === "object" && result !== null && "text" in result);
+        const text = result.text;
+        assert.ok(typeof text === "string");
+        readTexts.push(text);
+      }
+      if (mode === "submit" || mode === "submit-then-reject" || mode === "read-then-submit") {
         const tool = toolset.definitions().submit_decision;
         assert.ok(tool);
         const decision = DECISIONS[id];
@@ -142,13 +168,15 @@ async function setup(t: TestContext, behaviour: Record<string, Behaviour>, optio
     categories,
   );
   const calls: string[] = [];
+  const readTexts: string[] = [];
   const registry = await ProcessedRegistry.open(join(root, "processed.json"));
   const pipeline = new TriagePipeline({
     rootDir: root,
     extractor: new InvoiceTextExtractor(),
     scanner: new InjectionScanner(),
+    redactor: new SensitiveDataRedactor(),
     toolset,
-    provider: fakeProvider(toolset, calls, behaviour),
+    provider: fakeProvider(toolset, calls, readTexts, behaviour),
     vendors,
     policy: new ReviewPolicy(),
     paths: new RoutingPathBuilder(categories),
@@ -157,7 +185,7 @@ async function setup(t: TestContext, behaviour: Record<string, Behaviour>, optio
     ledger: new AuditLedger(root),
     now: options.now ?? (() => new Date(FIXED_NOW)),
   });
-  return { root, pipeline, toolset, registry, calls };
+  return { root, pipeline, toolset, registry, calls, readTexts };
 }
 
 function itemOf(report: RunReport, fileName: string): ItemReport {
@@ -249,6 +277,7 @@ test("@AC3 a second run skips invoices already processed", async (t) => {
       status: "skipped",
       reasons: ["already processed"],
       injectionFlagged: false,
+      redactions: 0,
     });
   }
   assert.deepEqual(
@@ -316,6 +345,7 @@ test("@AC7 a routing failure leaves the file for the next run", async (t) => {
     status: "failed",
     reasons: ["no free target name"],
     injectionFlagged: false,
+    redactions: 2,
   });
   assert.equal(report.failed, 1);
   assert.equal(report.processed, 0);
@@ -334,6 +364,7 @@ test("@AC8 an error thrown for one file fails only that item", async (t) => {
     status: "failed",
     reasons: ["case already open: 01-nimbus-cloud.pdf"],
     injectionFlagged: false,
+    redactions: 2,
   });
   const paperclip = itemOf(report, PAPERCLIP);
   assert.equal(paperclip.status, "processed");
@@ -370,6 +401,7 @@ test("@AC10 the duration is the clock difference between start and end", async (
     failed: 0,
     byRoute: { auto: 0, pending_approval: 0, manual_review: 0 },
     injectionFlagged: 0,
+    redactedValues: 0,
     durationMs: 250,
   });
   assert.equal(clockCalls, 2);
@@ -411,6 +443,7 @@ test("@AC1 TASK-017 an accepted decision followed by an agent failure goes to ma
     storedAs: "needs_manual_review/01-nimbus-cloud.pdf",
     reasons: ["agent run failed: timeout"],
     injectionFlagged: false,
+    redactions: 2,
   });
   assert.equal(await exists(join(env.root, "needs_manual_review", "01-nimbus-cloud.pdf")), true);
   const entry = env.registry.get(ProcessedRegistry.hash(await sampleBytes(NIMBUS)));
@@ -470,6 +503,7 @@ test("D5 a failed item keeps its injection flag and counts towards the report", 
     status: "failed",
     reasons: ["no free target name"],
     injectionFlagged: true,
+    redactions: 0,
   });
   assert.equal(report.injectionFlagged, 1);
   assert.equal(report.failed, 1);
@@ -484,7 +518,96 @@ test("D5 a thrown non-Error value fails the item with String(value)", async (t) 
     status: "failed",
     reasons: ["disk gone"],
     injectionFlagged: false,
+    redactions: 2,
   });
+});
+
+test("TASK-021 @AC1 the Nimbus Cloud invoice reaches the model with its IBAN and e-mail redacted", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "read-then-submit" });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  assert.equal(env.readTexts.length, 1);
+  const text = env.readTexts[0] ?? "";
+  assert.ok(text.includes("[IBAN]"));
+  assert.ok(text.includes("[EMAIL]"));
+  assert.ok(!text.includes("DE89"));
+  assert.ok(!text.includes("billing@nimbus-cloud.example"));
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.status, "processed");
+  assert.equal(item.route, "auto");
+  assert.equal(item.redactions, 2);
+});
+
+test("TASK-021 @AC2 the Volt Energy invoice reaches the model with its tax number and bank account redacted", async (t) => {
+  const env = await setup(t, { "07-volt-energy.pdf": "read-then-submit" });
+  await putSamples(env.root, ["07-volt-energy.pdf"]);
+  const report = await env.pipeline.run();
+  assert.equal(env.readTexts.length, 1);
+  const text = env.readTexts[0] ?? "";
+  assert.ok(text.includes("[TAX_ID]"));
+  assert.ok(text.includes("[BANK_ACCOUNT]"));
+  assert.ok(!text.includes("12345678-2-41"));
+  const item = itemOf(report, "07-volt-energy.pdf");
+  assert.equal(item.route, "auto");
+  assert.equal(item.storedAs, "sorted/2026/Utilities_and_Telecom/2026-11-10_Volt-Energy-Zrt_VE-2026-0042.pdf");
+  assert.equal(item.redactions, 2);
+});
+
+test("TASK-021 @AC3 the run report sums the redactions of all items", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "submit", "07-volt-energy.pdf": "submit" });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf", "07-volt-energy.pdf", "09-unknown-vendor.pdf"]);
+  const report = await env.pipeline.run();
+  assert.equal(report.redactedValues, 6);
+  assert.equal(report.items.length, 3);
+  for (const item of report.items) {
+    assert.equal(item.redactions, 2);
+  }
+});
+
+test("TASK-021 @AC4 the injection scan still sees the original text", async (t) => {
+  const env = await setup(t, { "10-prompt-injection.pdf": "submit" });
+  await putSamples(env.root, ["10-prompt-injection.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "10-prompt-injection.pdf");
+  assert.equal(item.injectionFlagged, true);
+  assert.equal(item.route, "manual_review");
+  assert.equal(item.redactions, 0);
+  assert.equal(report.redactedValues, 0);
+});
+
+test("TASK-021 @AC6 a file that is not a PDF has no redactions", async (t) => {
+  const env = await setup(t, ALL_SUBMIT);
+  await writeFile(join(env.root, "incoming", "broken.pdf"), "not a pdf", "utf8");
+  const report = await env.pipeline.run();
+  assert.equal(itemOf(report, "broken.pdf").redactions, 0);
+  assert.equal(report.redactedValues, 0);
+});
+
+test("TASK-021 @AC6 an already processed invoice has no redactions", async (t) => {
+  const env = await setup(t, ALL_SUBMIT);
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const first = await env.pipeline.run();
+  assert.equal(first.redactedValues, 2);
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.status, "skipped");
+  assert.equal(item.redactions, 0);
+  assert.equal(report.redactedValues, 0);
+});
+
+test("TASK-021 @AC7 an item that fails after redaction keeps its redaction count", async (t) => {
+  const env = await setup(t, ALL_SUBMIT, { router: (root) => new FailingRouter(root) });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  assert.deepEqual(itemOf(report, "01-nimbus-cloud.pdf"), {
+    fileName: "01-nimbus-cloud.pdf",
+    status: "failed",
+    reasons: ["no free target name"],
+    injectionFlagged: false,
+    redactions: 2,
+  });
+  assert.equal(report.redactedValues, 2);
 });
 
 test("D7 a missing incoming folder makes the run reject", async (t) => {
