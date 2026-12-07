@@ -1,0 +1,3 @@
+# Biome wants LF; keep TypeScript and JSON files LF on checkout even with core.autocrlf=true
+*.ts text eol=lf
+*.json text eol=lf

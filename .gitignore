@@ -1,0 +1,21 @@
+# pipeline runtime state and telemetry
+.sdlc/
+metrics.json
+
+# node / typescript tooling
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# private notes (not part of the public repo)
+idea.md
+
+# secrets: only the example file is committed
+.env
+.env.*
+!.env.example
+
+# live run output
+workspace/
+workspace-*/
