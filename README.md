@@ -220,6 +220,21 @@ is tested with a fake provider and real sample PDFs. 285 tests (`node:test`), `t
 node --test "tests/**/*.test.ts"
 ```
 
+## Do you even need an LLM for this?
+
+For the twelve clean sample invoices, no: regular expressions could extract the fields, and the vendor master records
+already hold the category of every known vendor. A production design should be deterministic first:
+
+1. **Structured e-invoices** (for example the Hungarian NAV Online Számla XML, EN 16931 / UBL / Peppol) need no
+   extraction at all.
+2. **Known vendors** can use fixed rules for layout and category.
+3. **Only the long tail goes to the model:** unknown vendors, unusual layouts, mixed line items and (with a vision
+   model) scanned invoices.
+
+That is cheaper, faster and has a smaller attack surface: where there is no model, there is nothing to inject and no
+data leaves the company. The project uses the LLM for every invoice on purpose, to demonstrate how a harness makes the
+model-driven part safe.
+
 ## Security: not production-ready
 
 This project demonstrates harness engineering on fictional data. It protects against a misled model (prompt
