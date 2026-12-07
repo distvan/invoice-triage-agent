@@ -244,6 +244,18 @@ injection, hallucinated values, path tricks, leaked keys), but a real deployment
   addresses are hidden; names, addresses, phone numbers and other formats still reach the model.
 - **The PDF parser is an attack surface.** Malicious PDFs are a classic attack vector; the parser (`unpdf`, built on
   pdf.js) is pinned but not sandboxed, and there is no automated dependency update monitoring.
+- **The filed file is not guaranteed to be the analysed file.** The pipeline reads the PDF bytes, the model decides,
+  and only then does the file router copy the file from `incoming/` again by name. Someone who can write to
+  `incoming/` could swap the file during the model call: the ledger would describe one invoice while another one is
+  filed. Fix: file the bytes that were analysed, or re-check the hash before filing.
+- **A symbolic-link swap could send another PDF's text to the model.** Symbolic links are skipped when `incoming/` is
+  listed, but the file is read later by name, and that read follows links. Replacing a file with a link between the
+  two steps would send the text of a PDF from elsewhere on the machine to the model (and, with a cloud model, to the
+  provider). Fix: open the file once without following links and work on that handle.
+- **The file name is not scanned.** `read_invoice` returns the file name with the text, but the injection scanner only
+  scans the text, and the CLI prints file names unfiltered to the terminal.
+- **No per-run volume or cost limit.** Each invoice is limited to 8 model calls, but the number of invoices in a run is
+  not; thousands of files in `incoming/` would all be processed and paid for.
 - **Supply chain.** The beta SDK downloads a native runtime binary from npm. Versions and lockfile hashes are pinned,
   but a beta component needs extra review before production use.
 
