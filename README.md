@@ -2,6 +2,9 @@
 
 [![CI](https://github.com/distvan/invoice-triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/distvan/invoice-triage-agent/actions/workflows/ci.yml)
 
+> **This is a demo, not a production system.** All suppliers, invoices and data are fictional. Before real use it
+> would need the security additions listed in [Security: not production-ready](#security-not-production-ready).
+
 An AI agent that sorts incoming supplier invoices (PDF) into business categories, files them under standard names,
 and writes an audit trail. It is built on the open-source [OpenWorker Harness SDK](https://github.com/andrewyng/openworker)
 (TypeScript) with an Anthropic model.
@@ -216,6 +219,33 @@ is tested with a fake provider and real sample PDFs. 285 tests (`node:test`), `t
 ```sh
 node --test "tests/**/*.test.ts"
 ```
+
+## Security: not production-ready
+
+This project demonstrates harness engineering on fictional data. It protects against a misled model (prompt
+injection, hallucinated values, path tricks, leaked keys), but a real deployment would need more. Known gaps:
+
+- **Invoice fraud is not detected.** The harness checks that the model read the invoice correctly, not that the
+  invoice is genuine. A fake invoice that uses a known supplier's name, a plausible amount below the approval limit and
+  the fraudster's own bank account would be filed automatically. A real system should compare the bank account and
+  tax number on the invoice (from the original text, before redaction) with verified supplier master data, and send any
+  mismatch to manual review.
+- **The supplier master data is a simple list in code.** In practice it must be a verified, access-controlled list.
+  It must never be changed from an invoice or by the agent, and bank-detail changes must be confirmed through an
+  independent channel (for example a call to a known phone number), because "our bank account has changed" letters
+  are a common fraud.
+- **"Approval" is only a folder.** `pending_approval/` has no authentication, authorisation or approval workflow
+  behind it.
+- **Data at rest is not encrypted.** Processed PDFs, the audit ledger and the harness's session journal (redacted
+  invoice text) are stored as plain files.
+- **The audit log is append-only by convention, not tamper-evident.** Anyone with file access could change it; an
+  accounting system would need hashing/signing or write-once storage.
+- **Redaction is pattern-based.** IBANs, Hungarian bank account and tax numbers, some EU VAT numbers and e-mail
+  addresses are hidden; names, addresses, phone numbers and other formats still reach the model.
+- **The PDF parser is an attack surface.** Malicious PDFs are a classic attack vector; the parser (`unpdf`, built on
+  pdf.js) is pinned but not sandboxed, and there is no automated dependency update monitoring.
+- **Supply chain.** The beta SDK downloads a native runtime binary from npm. Versions and lockfile hashes are pinned,
+  but a beta component needs extra review before production use.
 
 ## Known limitations
 
