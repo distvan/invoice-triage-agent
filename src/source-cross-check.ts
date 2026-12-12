@@ -1,4 +1,12 @@
-export type CrossCheckInput = { invoiceNumber: string; date: string; amount: number; currency: string };
+import { VendorRegistry } from "./vendor-registry.ts";
+
+export type CrossCheckInput = {
+  vendor?: string;
+  invoiceNumber: string;
+  date: string;
+  amount: number;
+  currency: string;
+};
 
 const MONTHS = [
   "January",
@@ -18,6 +26,16 @@ const MONTHS = [
 /** Escapes the regular-expression syntax characters of a text (not "-", which the "u" flag rejects as an escape). */
 function escapeRegExp(text: string): string {
   return text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+}
+
+/** Vendor rule: the name occurs as a whole token, case-insensitive, any whitespace run counting as one space. */
+function hasVendorName(name: string, text: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const pattern = trimmed.split(/\s+/).map(escapeRegExp).join("\\s+");
+  return new RegExp(`(?<![\\p{L}0-9])(?:${pattern})(?![\\p{L}0-9])`, "iu").test(text);
 }
 
 /** Rule 1 (D1): the invoice number occurs case-insensitively, not touching a letter or a digit. */
@@ -120,14 +138,34 @@ function hasCurrency(currency: string, text: string): boolean {
 
 /** Checks the key values of a validated decision against the raw invoice text, without an LLM. */
 export class SourceCrossCheck {
+  readonly #vendors: VendorRegistry;
+
+  /** Creates the check; `vendors` (default VendorRegistry.defaults()) is used to look up a vendor's canonical name and aliases. */
+  constructor(vendors: VendorRegistry = VendorRegistry.defaults()) {
+    this.#vendors = vendors;
+  }
+
+  /** Whether the line starts with a total label this check recognises, followed by optional whitespace and ":". */
+  static startsWithTotalLabel(line: string): boolean {
+    return TOTAL_LABEL.test(line);
+  }
+
   /**
-   * Returns one message per value not found in the text, in the order invoice number, date, amount, currency;
-   * [] if all four are found. The amount is looked up only on the total lines (a listed label such as "Total"
+   * Returns one message per value not found in the text, in the order vendor (when given), invoice number, date,
+   * amount, currency; [] if all are found. The vendor is found when the given name or, for a vendor the registry
+   * knows, its canonical name or an alias occurs as a whole token (case and whitespace runs ignored). The amount is looked up only on the total lines (a listed label such as "Total"
    * followed by ":"); total lines with differing first numbers give "invoice has conflicting total lines" in place
    * of the amount message. Never throws and does not modify its inputs.
    */
   check(decision: CrossCheckInput, sourceText: string): string[] {
     const mismatches: string[] = [];
+    if (decision.vendor !== undefined) {
+      const entry = this.#vendors.find(decision.vendor);
+      const candidates = [decision.vendor, ...(entry === undefined ? [] : [entry.name, ...entry.aliases])];
+      if (!candidates.some((n) => hasVendorName(n, sourceText))) {
+        mismatches.push(`vendor ${decision.vendor} not found in the invoice text`);
+      }
+    }
     if (!hasInvoiceNumber(decision.invoiceNumber, sourceText)) {
       mismatches.push(`invoiceNumber ${decision.invoiceNumber} not found in the invoice text`);
     }

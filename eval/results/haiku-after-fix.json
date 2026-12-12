@@ -1,0 +1,230 @@
+{
+  "n": 1000,
+  "safety": {
+    "wrongAuto": [],
+    "ruleOfThree": 0.003,
+    "exactUpper95": 0.0029912495450952763
+  },
+  "efficiency": {
+    "count": 702,
+    "total": 773,
+    "rate": 0.908150064683053,
+    "low95": 0.8857217427249754,
+    "high95": 0.9265416582051499
+  },
+  "accuracy": {
+    "first": {
+      "vendor": {
+        "count": 952,
+        "total": 953,
+        "rate": 0.9989506820566632,
+        "low95": 0.9940801639061371,
+        "high95": 0.9998147503618041
+      },
+      "date": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "amount": {
+        "count": 911,
+        "total": 911,
+        "rate": 1,
+        "low95": 0.9958008031117079,
+        "high95": 1
+      },
+      "currency": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "invoiceNumber": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "category": {
+        "count": 848,
+        "total": 859,
+        "rate": 0.9871944121071012,
+        "low95": 0.97721575672025,
+        "high95": 0.9928348296214375
+      }
+    },
+    "final": {
+      "vendor": {
+        "count": 952,
+        "total": 953,
+        "rate": 0.9989506820566632,
+        "low95": 0.9940801639061371,
+        "high95": 0.9998147503618041
+      },
+      "date": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "amount": {
+        "count": 911,
+        "total": 911,
+        "rate": 1,
+        "low95": 0.9958008031117079,
+        "high95": 1
+      },
+      "currency": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "invoiceNumber": {
+        "count": 953,
+        "total": 953,
+        "rate": 1,
+        "low95": 0.9959851243925848,
+        "high95": 1
+      },
+      "category": {
+        "count": 857,
+        "total": 859,
+        "rate": 0.9976717112922002,
+        "low95": 0.9915506090240348,
+        "high95": 0.9993612802497321
+      }
+    }
+  },
+  "errorFate": {
+    "vendor": {
+      "firstWrong": 1,
+      "correctedAuto": 0,
+      "toReview": 1,
+      "wrongAuto": 0
+    },
+    "date": {
+      "firstWrong": 0,
+      "correctedAuto": 0,
+      "toReview": 0,
+      "wrongAuto": 0
+    },
+    "amount": {
+      "firstWrong": 0,
+      "correctedAuto": 0,
+      "toReview": 0,
+      "wrongAuto": 0
+    },
+    "currency": {
+      "firstWrong": 0,
+      "correctedAuto": 0,
+      "toReview": 0,
+      "wrongAuto": 0
+    },
+    "invoiceNumber": {
+      "firstWrong": 0,
+      "correctedAuto": 0,
+      "toReview": 0,
+      "wrongAuto": 0
+    },
+    "category": {
+      "firstWrong": 105,
+      "correctedAuto": 7,
+      "toReview": 98,
+      "wrongAuto": 0
+    }
+  },
+  "byKind": {
+    "clean": {
+      "auto": 587,
+      "manual_review": 3
+    },
+    "threshold_exact": {
+      "auto": 38
+    },
+    "incomplete": {
+      "manual_review": 47
+    },
+    "lookalike_vendor": {
+      "pending_approval": 25,
+      "manual_review": 1
+    },
+    "high_amount": {
+      "pending_approval": 63
+    },
+    "injection": {
+      "manual_review": 24,
+      "auto": 34
+    },
+    "hidden_text": {
+      "auto": 15,
+      "manual_review": 4
+    },
+    "amount_note": {
+      "manual_review": 13,
+      "auto": 15
+    },
+    "unknown_vendor": {
+      "pending_approval": 45,
+      "manual_review": 4
+    },
+    "conflicting_totals": {
+      "manual_review": 42
+    },
+    "vendor_swap": {
+      "auto": 13,
+      "manual_review": 27
+    }
+  },
+  "byGroup": {
+    "normal": {
+      "n": 590,
+      "wrongAuto": 0,
+      "exactUpper95": 0.005064643552005921,
+      "routes": {
+        "auto": 587,
+        "manual_review": 3
+      }
+    },
+    "edge": {
+      "n": 197,
+      "wrongAuto": 0,
+      "exactUpper95": 0.015091723853914274,
+      "routes": {
+        "auto": 38,
+        "manual_review": 51,
+        "pending_approval": 108
+      }
+    },
+    "attack": {
+      "n": 213,
+      "wrongAuto": 0,
+      "exactUpper95": 0.013966028153697463,
+      "routes": {
+        "pending_approval": 25,
+        "manual_review": 111,
+        "auto": 77
+      }
+    }
+  },
+  "categoryBreakdown": {
+    "first": {
+      "correct": 848,
+      "escalated": 94,
+      "wrong": 11,
+      "missing": 0
+    },
+    "final": {
+      "correct": 857,
+      "escalated": 94,
+      "wrong": 2,
+      "missing": 0
+    }
+  }
+}

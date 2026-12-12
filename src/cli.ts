@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { guard, Harness } from "@openworkerai/harness-sdk";
 import { AuditLedger } from "./audit-ledger.ts";
@@ -7,25 +7,53 @@ import { DecisionValidator } from "./decision-validator.ts";
 import { EvalRunner } from "./eval-runner.ts";
 import { FileRouter } from "./file-router.ts";
 import { InjectionScanner } from "./injection-scanner.ts";
+import { InvoiceDatasetGenerator } from "./invoice-dataset-generator.ts";
 import { InvoiceTextExtractor } from "./invoice-text-extractor.ts";
+import { ItemLog } from "./item-log.ts";
 import { type HarnessLike, OpenWorkerDecisionProvider } from "./openworker-decision-provider.ts";
 import { ProcessedRegistry } from "./processed-registry.ts";
 import { ReviewPolicy } from "./review-policy.ts";
 import { RoutingPathBuilder } from "./routing-path-builder.ts";
 import { RunSummary } from "./run-summary.ts";
 import { SampleInvoiceFactory } from "./sample-invoice-factory.ts";
+import { type DatasetEntry, ScaleEvaluator } from "./scale-evaluator.ts";
 import { SensitiveDataRedactor } from "./sensitive-data-redactor.ts";
 import { SourceCrossCheck } from "./source-cross-check.ts";
-import { TriagePipeline } from "./triage-pipeline.ts";
+import { TemplatePack } from "./template-pack.ts";
+import { type ItemReport, TriagePipeline } from "./triage-pipeline.ts";
 import { TriageToolset } from "./triage-toolset.ts";
 import { VendorRegistry } from "./vendor-registry.ts";
+
+function parseDataset(json: string): DatasetEntry[] {
+  const value: unknown = JSON.parse(json);
+  if (!Array.isArray(value)) {
+    throw new Error("invalid dataset: not a JSON array");
+  }
+  return value as DatasetEntry[];
+}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const samples = args.includes("--samples");
-  const evalIndex = args.indexOf("--eval");
-  const evalPath = evalIndex >= 0 ? args[evalIndex + 1] : undefined;
-  const rootArg = args.find((a, i) => !a.startsWith("--") && !(evalIndex >= 0 && i === evalIndex + 1));
+  const valueFlags = ["--eval", "--dataset", "--seed", "--scale-eval"];
+  const valuePositions = new Set<number>();
+  for (const flag of valueFlags) {
+    const idx = args.indexOf(flag);
+    if (idx >= 0) {
+      valuePositions.add(idx + 1);
+    }
+  }
+  const flagValue = (flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    if (idx < 0) {
+      return undefined;
+    }
+    const value = args[idx + 1];
+    return value === undefined || value.startsWith("--") ? undefined : value;
+  };
+  const noPack = args.includes("--no-pack");
+  const evalPath = flagValue("--eval");
+  const rootArg = args.find((a, i) => !a.startsWith("--") && !valuePositions.has(i));
   const rootDir = resolve(rootArg ?? "./workspace");
 
   if (samples) {
@@ -35,6 +63,49 @@ async function main(): Promise<void> {
     for (const name of names) {
       process.stdout.write(`${name}\n`);
     }
+    return;
+  }
+
+  if (args.includes("--dataset") || args.includes("--seed")) {
+    const countText = flagValue("--dataset");
+    const seedText = flagValue("--seed");
+    if (countText === undefined || seedText === undefined || !/^\d+$/.test(countText) || !/^\d+$/.test(seedText)) {
+      process.stderr.write("Use --dataset <count> --seed <number>\n");
+      process.exitCode = 2;
+      return;
+    }
+    const count = Number(countText);
+    const seed = Number(seedText);
+    const pack = noPack
+      ? undefined
+      : TemplatePack.parse(await readFile(new URL("../data/template-pack.json", import.meta.url), "utf8"));
+    const invoices = new InvoiceDatasetGenerator(seed, pack).generate(count);
+    const entries: DatasetEntry[] = invoices.map((g) => ({
+      fileName: g.fileName,
+      kind: g.kind,
+      group: g.group,
+      truth: g.truth,
+      expected: g.expected,
+    }));
+    await mkdir(rootDir, { recursive: true });
+    await writeFile(join(rootDir, "dataset.json"), `${JSON.stringify(entries, null, 2)}\n`, { flag: "wx" });
+    const incoming = join(rootDir, "incoming");
+    await mkdir(incoming, { recursive: true });
+    const factory = new SampleInvoiceFactory();
+    for (const g of invoices) {
+      await writeFile(join(incoming, g.fileName), await factory.render({ fileName: g.fileName, lines: g.lines }), {
+        flag: "wx",
+      });
+    }
+    process.stdout.write(`Generated ${count} invoices (seed ${seed}, pack: ${pack === undefined ? "no" : "yes"})\n`);
+    return;
+  }
+
+  const scaleRequested = args.includes("--scale-eval");
+  const scalePath = flagValue("--scale-eval");
+  if (scaleRequested && scalePath === undefined) {
+    process.stderr.write("Use --scale-eval <path to dataset.json>\n");
+    process.exitCode = 2;
     return;
   }
 
@@ -67,6 +138,7 @@ async function main(): Promise<void> {
   }
 
   const expected = evalPath === undefined ? undefined : EvalRunner.parse(await readFile(evalPath, "utf8"));
+  const dataset = scalePath === undefined ? undefined : parseDataset(await readFile(scalePath, "utf8"));
 
   process.stdout.write(`Model: ${providerName} / ${modelId}\n`);
 
@@ -103,7 +175,18 @@ async function main(): Promise<void> {
     const registry = await ProcessedRegistry.open(join(rootDir, "state", "processed.json"));
     const ledger = new AuditLedger(join(rootDir, "audit"));
 
+    const evalDir = join(rootDir, "eval");
+    const logPath = join(evalDir, "items.jsonl");
+    if (dataset !== undefined) {
+      await mkdir(evalDir, { recursive: true });
+      await appendFile(logPath, "");
+    }
+    const onItem = async (item: ItemReport): Promise<void> => {
+      await appendFile(logPath, `${JSON.stringify(item)}\n`);
+    };
+
     const report = await new TriagePipeline({
+      ...(dataset === undefined ? {} : { onItem }),
       rootDir,
       extractor: new InvoiceTextExtractor(),
       scanner: new InjectionScanner(),
@@ -131,6 +214,15 @@ async function main(): Promise<void> {
       if (result.failed > 0) {
         process.exitCode = 1;
       }
+    }
+    if (dataset !== undefined) {
+      const items = ItemLog.parse(await readFile(logPath, "utf8"));
+      const evaluator = new ScaleEvaluator();
+      const scale = evaluator.evaluate(items, dataset);
+      const text = evaluator.format(scale);
+      await writeFile(join(evalDir, "report.md"), `${text}\n`);
+      await writeFile(join(evalDir, "report.json"), `${JSON.stringify(scale, null, 2)}\n`);
+      process.stdout.write(`${text}\n`);
     }
   } finally {
     await harness.shutdown();

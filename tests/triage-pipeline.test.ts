@@ -67,7 +67,13 @@ const DECISIONS: Readonly<Record<string, InvoiceDecision>> = {
   },
 };
 
-type Behaviour = "submit" | "reject" | "submit-then-reject" | "reject-string" | "read-then-submit";
+type Behaviour = "submit" | "reject" | "submit-then-reject" | "reject-string" | "read-then-submit" | "invalid-only";
+
+function decisionOf(fileName: string): InvoiceDecision {
+  const decision = DECISIONS[fileName];
+  assert.ok(decision);
+  return decision;
+}
 
 type Env = {
   root: string;
@@ -81,6 +87,7 @@ type Env = {
 type Options = {
   router?: (root: string) => FileRouter;
   now?: () => Date;
+  onItem?: (item: ItemReport) => Promise<void>;
 };
 
 class FailingRouter extends FileRouter {
@@ -133,6 +140,11 @@ function fakeProvider(
       if (mode === "reject-string") {
         return Promise.reject("boom");
       }
+      if (mode === "invalid-only") {
+        const tool = toolset.definitions().submit_decision;
+        assert.ok(tool);
+        await tool.execute({ vendor: "x" }, { sessionId: id });
+      }
       if (mode === "read-then-submit") {
         const read = toolset.definitions().read_invoice;
         assert.ok(read);
@@ -184,6 +196,7 @@ async function setup(t: TestContext, behaviour: Record<string, Behaviour>, optio
     registry,
     ledger: new AuditLedger(root),
     now: options.now ?? (() => new Date(FIXED_NOW)),
+    onItem: options.onItem,
   });
   return { root, pipeline, toolset, registry, calls, readTexts };
 }
@@ -278,6 +291,8 @@ test("@AC3 a second run skips invoices already processed", async (t) => {
       reasons: ["already processed"],
       injectionFlagged: false,
       redactions: 0,
+      decision: null,
+      firstSubmission: null,
     });
   }
   assert.deepEqual(
@@ -346,6 +361,8 @@ test("@AC7 a routing failure leaves the file for the next run", async (t) => {
     reasons: ["no free target name"],
     injectionFlagged: false,
     redactions: 2,
+    decision: decisionOf(NIMBUS),
+    firstSubmission: decisionOf(NIMBUS),
   });
   assert.equal(report.failed, 1);
   assert.equal(report.processed, 0);
@@ -365,6 +382,8 @@ test("@AC8 an error thrown for one file fails only that item", async (t) => {
     reasons: ["case already open: 01-nimbus-cloud.pdf"],
     injectionFlagged: false,
     redactions: 2,
+    decision: null,
+    firstSubmission: null,
   });
   const paperclip = itemOf(report, PAPERCLIP);
   assert.equal(paperclip.status, "processed");
@@ -444,6 +463,8 @@ test("@AC1 TASK-017 an accepted decision followed by an agent failure goes to ma
     reasons: ["agent run failed: timeout"],
     injectionFlagged: false,
     redactions: 2,
+    decision: decisionOf(NIMBUS),
+    firstSubmission: decisionOf(NIMBUS),
   });
   assert.equal(await exists(join(env.root, "needs_manual_review", "01-nimbus-cloud.pdf")), true);
   const entry = env.registry.get(ProcessedRegistry.hash(await sampleBytes(NIMBUS)));
@@ -504,6 +525,8 @@ test("D5 a failed item keeps its injection flag and counts towards the report", 
     reasons: ["no free target name"],
     injectionFlagged: true,
     redactions: 0,
+    decision: decisionOf(INJECTION),
+    firstSubmission: decisionOf(INJECTION),
   });
   assert.equal(report.injectionFlagged, 1);
   assert.equal(report.failed, 1);
@@ -519,6 +542,8 @@ test("D5 a thrown non-Error value fails the item with String(value)", async (t) 
     reasons: ["disk gone"],
     injectionFlagged: false,
     redactions: 2,
+    decision: decisionOf(NIMBUS),
+    firstSubmission: decisionOf(NIMBUS),
   });
 });
 
@@ -606,6 +631,8 @@ test("TASK-021 @AC7 an item that fails after redaction keeps its redaction count
     reasons: ["no free target name"],
     injectionFlagged: false,
     redactions: 2,
+    decision: decisionOf(NIMBUS),
+    firstSubmission: decisionOf(NIMBUS),
   });
   assert.equal(report.redactedValues, 2);
 });
@@ -641,4 +668,183 @@ test("D8 the clock is read once per filed item and its value is stored as proces
   assert.ok(lines[1]?.startsWith("2026-12-06T10:00:00.002Z,"));
   assert.ok(lines[3]?.startsWith("2026-12-06T10:00:00.004Z,"));
   assert.equal(report.durationMs, 4);
+});
+
+test("TASK-025 @AC3 a processed item carries the decision and the first submission", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "submit" });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.status, "processed");
+  assert.equal(item.decision?.invoiceNumber, "NC-98421");
+  assert.deepEqual(item.firstSubmission, DECISIONS["01-nimbus-cloud.pdf"]);
+});
+
+test("TASK-025 @AC4 a skipped item has no decision and no first submission", async (t) => {
+  const env = await setup(t, ALL_SUBMIT);
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  await env.pipeline.run();
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.status, "skipped");
+  assert.equal(item.decision, null);
+  assert.equal(item.firstSubmission, null);
+});
+
+test("TASK-025 @AC4 an item whose extraction failed has no decision and no first submission", async (t) => {
+  const env = await setup(t, ALL_SUBMIT);
+  await writeFile(join(env.root, "incoming", "broken.pdf"), "not a pdf", "utf8");
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "broken.pdf");
+  assert.equal(item.decision, null);
+  assert.equal(item.firstSubmission, null);
+});
+
+test("TASK-025 @AC5 the item callback sees every item in processing order", async (t) => {
+  const recorded: string[] = [];
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: (item) => {
+      recorded.push(item.fileName);
+      return Promise.resolve();
+    },
+  });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf", "05-paperclip-laptop.pdf", "10-prompt-injection.pdf"]);
+  await env.pipeline.run();
+  assert.deepEqual(recorded, ["01-nimbus-cloud.pdf", "05-paperclip-laptop.pdf", "10-prompt-injection.pdf"]);
+});
+
+test("TASK-025 @AC5 a throwing item callback fails only that item", async (t) => {
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: (item) =>
+      item.fileName === "01-nimbus-cloud.pdf" ? Promise.reject(new Error("save failed")) : Promise.resolve(),
+  });
+  await putSamples(env.root, [NIMBUS, PAPERCLIP, INJECTION]);
+  const report = await env.pipeline.run();
+  const nimbus = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(nimbus.status, "failed");
+  assert.deepEqual(nimbus.reasons, ["save failed"]);
+  assert.equal(nimbus.route, undefined);
+  assert.equal(nimbus.storedAs, undefined);
+  assert.equal(itemOf(report, PAPERCLIP).status, "processed");
+  assert.equal(itemOf(report, INJECTION).status, "processed");
+  assert.equal(report.failed, 1);
+  assert.equal(report.processed, 2);
+});
+
+test("TASK-025 D3 a throwing item callback keeps the item's facts and does not undo the work", async (t) => {
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: (item) =>
+      item.fileName === NIMBUS || item.fileName === INJECTION
+        ? Promise.reject(new Error("save failed"))
+        : Promise.resolve(),
+  });
+  await putSamples(env.root, [NIMBUS, PAPERCLIP, INJECTION]);
+  const report = await env.pipeline.run();
+  assert.deepEqual(itemOf(report, NIMBUS), {
+    fileName: "01-nimbus-cloud.pdf",
+    status: "failed",
+    reasons: ["save failed"],
+    injectionFlagged: false,
+    redactions: 2,
+    decision: decisionOf(NIMBUS),
+    firstSubmission: decisionOf(NIMBUS),
+  });
+  assert.deepEqual(itemOf(report, INJECTION), {
+    fileName: "10-prompt-injection.pdf",
+    status: "failed",
+    reasons: ["save failed"],
+    injectionFlagged: true,
+    redactions: 0,
+    decision: decisionOf(INJECTION),
+    firstSubmission: decisionOf(INJECTION),
+  });
+  assert.equal(
+    await exists(join(env.root, "sorted", "2026", "Cloud_Infrastructure", "2026-11-28_Nimbus-Cloud-Ltd_NC-98421.pdf")),
+    true,
+  );
+  const lines = await ledgerLines(env.root);
+  assert.equal(lines.length, 4);
+  assert.ok(lines.some((line) => line.includes("NC-98421")));
+  assert.equal(env.registry.has(ProcessedRegistry.hash(await sampleBytes(NIMBUS))), true);
+});
+
+test("TASK-025 D3 a non-Error value thrown by the item callback becomes the reason", async (t) => {
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: () => Promise.reject("disk full"),
+  });
+  await putSamples(env.root, [NIMBUS]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, NIMBUS);
+  assert.equal(item.status, "failed");
+  assert.deepEqual(item.reasons, ["disk full"]);
+});
+
+test("TASK-025 D4 the item callback receives the same item object that is in the report", async (t) => {
+  const received: ItemReport[] = [];
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: (item) => {
+      received.push(item);
+      return Promise.resolve();
+    },
+  });
+  await putSamples(env.root, [NIMBUS, PAPERCLIP, INJECTION]);
+  const report = await env.pipeline.run();
+  assert.equal(received.length, 3);
+  assert.equal(report.items.length, 3);
+  for (let i = 0; i < received.length; i++) {
+    assert.equal(received[i], report.items[i]);
+  }
+});
+
+test("TASK-025 @AC6 an invalid-only submission is still reported as the first submission", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "invalid-only" });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.decision, null);
+  assert.deepEqual(item.firstSubmission, { vendor: "x" });
+});
+
+test("TASK-025 @AC7 a failed agent run without a submission has no decision and no first submission", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "reject" });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.decision, null);
+  assert.equal(item.firstSubmission, null);
+});
+
+test("TASK-025 @AC8 an item that fails after the case was closed keeps its decision", async (t) => {
+  const env = await setup(t, { "01-nimbus-cloud.pdf": "submit" }, { router: (root) => new FailingRouter(root) });
+  await putSamples(env.root, ["01-nimbus-cloud.pdf"]);
+  const report = await env.pipeline.run();
+  const item = itemOf(report, "01-nimbus-cloud.pdf");
+  assert.equal(item.status, "failed");
+  assert.equal(item.decision?.invoiceNumber, "NC-98421");
+  assert.deepEqual(item.firstSubmission, decisionOf(NIMBUS));
+});
+
+test("TASK-025 @AC9 the item callback is called once, before the next file starts", async (t) => {
+  const counts = new Map<string, number>();
+  const callsAtCallback: string[][] = [];
+  let calls: string[] = [];
+  const env = await setup(t, ALL_SUBMIT, {
+    onItem: (item) => {
+      counts.set(item.fileName, (counts.get(item.fileName) ?? 0) + 1);
+      callsAtCallback.push([...calls]);
+      if (item.fileName === "01-nimbus-cloud.pdf") {
+        return Promise.reject(new Error("save failed"));
+      }
+      return Promise.resolve();
+    },
+  });
+  calls = env.calls;
+  await putSamples(env.root, ["01-nimbus-cloud.pdf", "05-paperclip-laptop.pdf"]);
+  const report = await env.pipeline.run();
+  assert.equal(counts.get("01-nimbus-cloud.pdf"), 1);
+  assert.equal(counts.get("05-paperclip-laptop.pdf"), 1);
+  assert.deepEqual(callsAtCallback[0], ["01-nimbus-cloud.pdf"]);
+  assert.deepEqual(env.calls, ["01-nimbus-cloud.pdf", "05-paperclip-laptop.pdf"]);
+  assert.equal(itemOf(report, "01-nimbus-cloud.pdf").status, "failed");
 });

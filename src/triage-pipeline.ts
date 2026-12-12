@@ -21,6 +21,8 @@ export type ItemReport = {
   reasons: string[];
   injectionFlagged: boolean;
   redactions: number;
+  decision: InvoiceDecision | null;
+  firstSubmission: unknown;
 };
 export type RunReport = {
   items: ItemReport[];
@@ -46,9 +48,15 @@ export type PipelineDeps = {
   registry: ProcessedRegistry;
   ledger: AuditLedger;
   now: () => Date;
+  onItem?: (item: ItemReport) => Promise<void>;
 };
 
-type FileState = { injectionFlagged: boolean; redactions: number };
+type FileState = {
+  injectionFlagged: boolean;
+  redactions: number;
+  decision: InvoiceDecision | null;
+  firstSubmission: unknown;
+};
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -63,7 +71,11 @@ export class TriagePipeline {
     this.#deps = deps;
   }
 
-  /** Processes every .pdf file directly in incoming/ in name order and returns the run report; one file's failure never stops the run. */
+  /**
+   * Processes every .pdf file directly in incoming/ in name order and returns the run report; one file's failure never
+   * stops the run. If onItem is given, it is awaited once per item right after the item is final, before the next file
+   * starts; an error it throws fails that item.
+   */
   async run(): Promise<RunReport> {
     const start = this.#deps.now();
     const entries = await readdir(join(this.#deps.rootDir, "incoming"), { withFileTypes: true });
@@ -74,18 +86,20 @@ export class TriagePipeline {
 
     const items: ItemReport[] = [];
     for (const name of names) {
-      const state: FileState = { injectionFlagged: false, redactions: 0 };
+      const state: FileState = { injectionFlagged: false, redactions: 0, decision: null, firstSubmission: null };
       let item: ItemReport;
       try {
         item = await this.#processFile(name, state);
       } catch (error) {
-        item = {
-          fileName: name,
-          status: "failed",
-          reasons: [messageOf(error)],
-          injectionFlagged: state.injectionFlagged,
-          redactions: state.redactions,
-        };
+        item = this.#failedItem(name, state, error);
+      }
+      const onItem = this.#deps.onItem;
+      if (onItem !== undefined) {
+        try {
+          await onItem(item);
+        } catch (error) {
+          item = this.#failedItem(name, state, error);
+        }
       }
       items.push(item);
     }
@@ -126,12 +140,32 @@ export class TriagePipeline {
     };
   }
 
+  #failedItem(fileName: string, state: FileState, error: unknown): ItemReport {
+    return {
+      fileName,
+      status: "failed",
+      reasons: [messageOf(error)],
+      injectionFlagged: state.injectionFlagged,
+      redactions: state.redactions,
+      decision: state.decision,
+      firstSubmission: state.firstSubmission,
+    };
+  }
+
   async #processFile(fileName: string, state: FileState): Promise<ItemReport> {
     const deps = this.#deps;
     const bytes = await readFile(join(deps.rootDir, "incoming", fileName));
     const hash = ProcessedRegistry.hash(bytes);
     if (deps.registry.has(hash)) {
-      return { fileName, status: "skipped", reasons: ["already processed"], injectionFlagged: false, redactions: 0 };
+      return {
+        fileName,
+        status: "skipped",
+        reasons: ["already processed"],
+        injectionFlagged: false,
+        redactions: 0,
+        decision: null,
+        firstSubmission: null,
+      };
     }
 
     let reasons: string[] = [];
@@ -156,6 +190,8 @@ export class TriagePipeline {
       }
       const result = deps.toolset.close(fileName);
       decision = result.decision;
+      state.decision = result.decision;
+      state.firstSubmission = result.firstSubmission;
       const vendorKnown = decision !== null && deps.vendors.find(decision.vendor) !== undefined;
       const outcome = deps.policy.decide({
         decision,
@@ -186,6 +222,8 @@ export class TriagePipeline {
         reasons: [routed.error],
         injectionFlagged: state.injectionFlagged,
         redactions: state.redactions,
+        decision: state.decision,
+        firstSubmission: state.firstSubmission,
       };
     }
 
@@ -213,6 +251,8 @@ export class TriagePipeline {
       reasons,
       injectionFlagged: state.injectionFlagged,
       redactions: state.redactions,
+      decision: state.decision,
+      firstSubmission: state.firstSubmission,
     };
   }
 }

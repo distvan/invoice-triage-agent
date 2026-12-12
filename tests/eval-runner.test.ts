@@ -22,7 +22,15 @@ function report(items: ItemReport[]): RunReport {
 }
 
 function item(overrides: Partial<ItemReport> & { fileName: string }): ItemReport {
-  return { status: "processed", reasons: [], injectionFlagged: false, redactions: 0, ...overrides };
+  return {
+    status: "processed",
+    reasons: [],
+    injectionFlagged: false,
+    redactions: 0,
+    decision: null,
+    firstSubmission: null,
+    ...overrides,
+  };
 }
 
 const other = item({ fileName: "99-unrelated.pdf", route: "auto", storedAs: "sorted/other.pdf" });

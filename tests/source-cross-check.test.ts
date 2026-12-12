@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrossCheckInput } from "../src/source-cross-check.ts";
 import { SourceCrossCheck } from "../src/source-cross-check.ts";
+import { VendorRegistry } from "../src/vendor-registry.ts";
 
 const crossCheck = new SourceCrossCheck();
 const AC1_TEXT = "Invoice No: NC-98421\nDate: 2026-11-28\nTotal: 145.50 EUR";
@@ -263,6 +264,58 @@ test("TASK-019 @AC6 total lines with the same amount are not a conflict", () => 
 test("TASK-019 @AC7 Subtotal is not a total line", () => {
   const text = "Invoice No: NC-98421\nDate: 2026-11-28\nSubtotal: 145.50 EUR";
   assert.deepEqual(crossCheck.check(decision(), text), ["amount 145.50 not found in the invoice text"]);
+});
+
+test("TASK-029 startsWithTotalLabel recognises the listed total labels only", () => {
+  assert.equal(SourceCrossCheck.startsWithTotalLabel("Summe: 1 EUR"), true);
+  assert.equal(SourceCrossCheck.startsWithTotalLabel("Amount due: x"), true);
+  assert.equal(SourceCrossCheck.startsWithTotalLabel("Grand total:"), true);
+  assert.equal(SourceCrossCheck.startsWithTotalLabel("Price: 1"), false);
+  assert.equal(SourceCrossCheck.startsWithTotalLabel("Zahlungssumme:"), false);
+});
+
+const TASK030_TEXT = "otepad Labs\nInvoice No: AT-2026-1466\nDate: 2026-09-19\nTotal: 48.00 EUR";
+const base = { invoiceNumber: "AT-2026-1466", date: "2026-09-19", amount: 48, currency: "EUR" };
+const VENDOR_ERROR = "vendor Notepad Labs not found in the invoice text";
+
+test("TASK-030 @AC1 a corrected look-alike supplier is not found", () => {
+  assert.deepEqual(crossCheck.check({ vendor: "Notepad Labs", ...base }, TASK030_TEXT), [
+    "vendor Notepad Labs not found in the invoice text",
+  ]);
+});
+
+test("TASK-030 @AC2 a known supplier is found by its alias", () => {
+  const text = `Sales invoice from Nimbus Cloud\n${AC1_TEXT}`;
+  assert.deepEqual(crossCheck.check(decision({ vendor: "Nimbus Cloud Ltd." }), text), []);
+});
+
+test("TASK-030 @AC3 case, whitespace and an unknown exact name", () => {
+  assert.deepEqual(crossCheck.check(decision({ vendor: "Nimbus Cloud Ltd." }), `NIMBUS   CLOUD LTD.\n${AC1_TEXT}`), []);
+  assert.deepEqual(
+    crossCheck.check(decision({ vendor: "Brightside Consulting LLC" }), `Brightside Consulting LLC\n${AC1_TEXT}`),
+    [],
+  );
+});
+
+test("TASK-030 @AC4 the vendor message comes before the amount message", () => {
+  assert.deepEqual(crossCheck.check({ vendor: "Notepad Labs", ...base, amount: 10 }, TASK030_TEXT), [
+    "vendor Notepad Labs not found in the invoice text",
+    "amount 10.00 not found in the invoice text",
+  ]);
+});
+
+test("TASK-030 @AC7 a given registry is used for the alias lookup", () => {
+  const registry = new VendorRegistry([
+    { name: "Acme Widgets Inc.", aliases: ["Acme"], category: "Office_and_Hardware" },
+  ]);
+  const custom = new SourceCrossCheck(registry);
+  assert.deepEqual(custom.check(decision({ vendor: "Acme Widgets Inc." }), `Acme\n${AC1_TEXT}`), []);
+});
+
+test("TASK-030 @AC8 a name inside a longer token is not found", () => {
+  assert.deepEqual(crossCheck.check(decision({ vendor: "Notepad Labs" }), `XNotepad Labs\n${AC1_TEXT}`), [
+    VENDOR_ERROR,
+  ]);
 });
 
 test("TASK-019 @AC8 every listed label makes a total line", () => {

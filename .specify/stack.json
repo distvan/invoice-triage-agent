@@ -1,6 +1,7 @@
 {
   "stack": "typescript",
   "protected": [
+    "data/",
     "tests/data/"
   ]
 }

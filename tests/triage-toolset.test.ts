@@ -91,7 +91,7 @@ test("@AC3 a correct decision is accepted on the first attempt", async () => {
   const { toolset } = setup();
   toolset.open("s1", FILE, TEXT);
   assert.deepEqual(await submit(toolset, "s1", VALID), { accepted: true });
-  assert.deepEqual(toolset.close("s1"), { decision: VALID, crossCheckErrors: [], attempts: 1 });
+  assert.deepEqual(toolset.close("s1"), { decision: VALID, firstSubmission: VALID, crossCheckErrors: [], attempts: 1 });
 });
 
 test("@AC4 a category that is not allowed is rejected by validation", async () => {
@@ -114,6 +114,7 @@ test("@AC5 an amount not in the text is rejected by the cross-check", async () =
   });
   assert.deepEqual(toolset.close("s1"), {
     decision: { ...VALID, amount: 10 },
+    firstSubmission: { ...VALID, amount: 10 },
     crossCheckErrors: ["amount 10.00 not found in the invoice text"],
     attempts: 1,
   });
@@ -138,7 +139,7 @@ test("@AC6 no further attempt after an accepted decision", async () => {
   assert.deepEqual(await submit(toolset, "s1", VALID), { accepted: true });
   assert.deepEqual(await submit(toolset, "s1", VALID), { accepted: false, errors: ["decision already accepted"] });
   assert.deepEqual(await submit(toolset, "s1", WRONG_AMOUNT), { accepted: false, errors: [ALREADY] });
-  assert.deepEqual(toolset.close("s1"), { decision: VALID, crossCheckErrors: [], attempts: 1 });
+  assert.deepEqual(toolset.close("s1"), { decision: VALID, firstSubmission: VALID, crossCheckErrors: [], attempts: 1 });
 });
 
 test("@AC7 a session without an open case is unknown", async () => {
@@ -176,6 +177,7 @@ test("@AC9 a validation failure keeps the earlier validated decision", async () 
   await submit(toolset, "s1", WRONG_CATEGORY);
   assert.deepEqual(toolset.close("s1"), {
     decision: { ...VALID, amount: 10 },
+    firstSubmission: WRONG_AMOUNT,
     crossCheckErrors: ["amount 10.00 not found in the invoice text"],
     attempts: 2,
   });
@@ -190,7 +192,7 @@ test("@AC10 a closed session is unknown and can be opened again", async () => {
   assert.deepEqual(await submit(toolset, "s1", VALID), { accepted: false, errors: ["unknown session"] });
   toolset.open("s1", "02-stratus.pdf", TEXT);
   assert.deepEqual(await read(toolset, "s1"), { fileName: "02-stratus.pdf", text: TEXT, notice: NOTICE });
-  assert.deepEqual(toolset.close("s1"), { decision: null, crossCheckErrors: [], attempts: 0 });
+  assert.deepEqual(toolset.close("s1"), { decision: null, firstSubmission: null, crossCheckErrors: [], attempts: 0 });
 });
 
 test("@AC11 a session cannot be opened twice", () => {
@@ -204,6 +206,66 @@ test("@AC12 two sessions keep separate cases", async () => {
   toolset.open("s1", FILE, TEXT);
   toolset.open("s2", FILE, TEXT);
   await submit(toolset, "s1", WRONG_AMOUNT);
-  assert.deepEqual(toolset.close("s2"), { decision: null, crossCheckErrors: [], attempts: 0 });
+  assert.deepEqual(toolset.close("s2"), { decision: null, firstSubmission: null, crossCheckErrors: [], attempts: 0 });
   assert.equal(toolset.close("s1").attempts, 1);
+});
+
+test("TASK-025 @AC1 the first submission is kept even when it failed validation", async () => {
+  const { toolset } = setup();
+  toolset.open("s1", FILE, TEXT);
+  const first = await submit(toolset, "s1", { vendor: "x" });
+  assert.ok(typeof first === "object" && first !== null && "accepted" in first);
+  assert.equal(first.accepted, false);
+  assert.deepEqual(await submit(toolset, "s1", VALID), { accepted: true });
+  assert.deepEqual(toolset.close("s1"), {
+    decision: VALID,
+    firstSubmission: { vendor: "x" },
+    crossCheckErrors: [],
+    attempts: 2,
+  });
+});
+
+test("TASK-025 D5 the first submission is the argument object itself", async () => {
+  const { toolset } = setup();
+  toolset.open("s1", FILE, TEXT);
+  const args = { ...VALID };
+  await submit(toolset, "s1", args);
+  assert.equal(toolset.close("s1").firstSubmission, args);
+});
+
+test("TASK-025 D5 a submission for an unknown session records nothing", async () => {
+  const { toolset } = setup();
+  await submit(toolset, "s1", VALID);
+  toolset.open("s1", FILE, TEXT);
+  const result = toolset.close("s1");
+  assert.equal(result.firstSubmission, null);
+  assert.equal(result.attempts, 0);
+});
+
+test("TASK-030 @AC6 a decision whose supplier is not in the text is rejected", async () => {
+  const { toolset } = setup();
+  toolset.open("s1", FILE, "otepad Labs\nInvoice No: AT-2026-1466\nDate: 2026-09-19\nTotal: 48.00 EUR");
+  const decision: InvoiceDecision = {
+    vendor: "Notepad Labs",
+    date: "2026-09-19",
+    amount: 48,
+    currency: "EUR",
+    invoiceNumber: "AT-2026-1466",
+    category: "SaaS_Subscriptions",
+    summary: "Note-taking subscription",
+    reasoning: "Notepad Labs is a SaaS vendor",
+  };
+  assert.deepEqual(await submit(toolset, "s1", decision), {
+    accepted: false,
+    errors: ["vendor Notepad Labs not found in the invoice text"],
+    attemptsLeft: 2,
+  });
+});
+
+test("TASK-025 @AC2 a case without submission", () => {
+  const { toolset } = setup();
+  toolset.open("s1", FILE, TEXT);
+  const result = toolset.close("s1");
+  assert.equal(result.firstSubmission, null);
+  assert.equal(result.decision, null);
 });

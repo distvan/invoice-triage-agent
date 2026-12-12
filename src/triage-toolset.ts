@@ -8,12 +8,19 @@ export type ToolDefinition = {
   inputSchema: Record<string, unknown>;
   execute: (args: unknown, context: ToolContext) => Promise<unknown>;
 };
-export type CaseResult = { decision: InvoiceDecision | null; crossCheckErrors: string[]; attempts: number };
+export type CaseResult = {
+  decision: InvoiceDecision | null;
+  firstSubmission: unknown;
+  crossCheckErrors: string[];
+  attempts: number;
+};
 
 type Case = {
   fileName: string;
   text: string;
   decision: InvoiceDecision | null;
+  firstSubmission: unknown;
+  submitted: boolean;
   crossCheckErrors: string[];
   attempts: number;
   accepted: boolean;
@@ -76,17 +83,35 @@ export class TriageToolset {
     if (this.#cases.has(sessionId)) {
       throw new Error(`case already open: ${sessionId}`);
     }
-    this.#cases.set(sessionId, { fileName, text, decision: null, crossCheckErrors: [], attempts: 0, accepted: false });
+    this.#cases.set(sessionId, {
+      fileName,
+      text,
+      decision: null,
+      firstSubmission: null,
+      submitted: false,
+      crossCheckErrors: [],
+      attempts: 0,
+      accepted: false,
+    });
   }
 
-  /** Ends the session's case and returns its result; throws "no open case: <id>" if there is none. */
+  /**
+   * Ends the session's case and returns its result: the last validated decision, the arguments of the first
+   * submit_decision call (null if there was none), the cross-check errors and the attempts; throws
+   * "no open case: <id>" if there is none.
+   */
   close(sessionId: string): CaseResult {
     const c = this.#cases.get(sessionId);
     if (c === undefined) {
       throw new Error(`no open case: ${sessionId}`);
     }
     this.#cases.delete(sessionId);
-    return { decision: c.decision, crossCheckErrors: [...c.crossCheckErrors], attempts: c.attempts };
+    return {
+      decision: c.decision,
+      firstSubmission: c.firstSubmission,
+      crossCheckErrors: [...c.crossCheckErrors],
+      attempts: c.attempts,
+    };
   }
 
   #readInvoice(context: ToolContext): unknown {
@@ -101,6 +126,10 @@ export class TriageToolset {
     const c = this.#cases.get(context.sessionId);
     if (c === undefined) {
       return { accepted: false, errors: ["unknown session"] };
+    }
+    if (!c.submitted) {
+      c.submitted = true;
+      c.firstSubmission = args;
     }
     if (c.accepted) {
       return { accepted: false, errors: ["decision already accepted"] };
