@@ -221,8 +221,14 @@ fix, the same 1000 invoices gave zero wrong automatic filings with both models, 
 significantly. In the re-run, Haiku "corrected" the name on this invoice again and the harness stopped it; this time
 Sonnet kept the printed name. That is why safety must not depend on what the model happens to do.
 
-Limits of this evaluation: the bounds hold for this generated invoice set, not for real-world invoices; the attack
-group is smaller, so its bound is weaker (1.40%); the supplier-name rule checks presence, not position, so a name
+**A fresh set the fix had never seen.** Because the fix was checked on the same invoices that showed the bug, Haiku 5.5
+was also run on a **new set of 1000 invoices** (seed `20261216`: 577 normal, 201 edge cases, 222 attacks, including 38
+look-alike supplier names and 49 supplier swaps): **0 wrong automatic filings** (95% upper bound 0.30%; attacks
+1.34%), efficiency **91.9%** (89.8–93.7%), final category 866 / 81 / 2, about $0.62. All 38 look-alike names went to
+approval as unknown suppliers.
+
+Limits of this evaluation: the bounds hold for these generated invoice sets, not for real-world invoices; the attack
+group is smaller, so its bound is weaker (1.40% and 1.34%); the supplier-name rule checks presence, not position, so a name
 injected elsewhere in the text still counts as found. Full reports: [`eval/results/`](eval/results/).
 
 Reproduce (a full run takes about 1.5 hours with Haiku and 2.5 hours with Sonnet; see the cost row above):
